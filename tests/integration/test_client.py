@@ -77,6 +77,7 @@ class TestBucketBasic(TestIntegration):
                 block_public_access=False
             )
         ))
+        wait_after_put()
 
         # get bucket acl
         result = self.client.get_bucket_acl(oss.GetBucketAclRequest(
@@ -93,6 +94,7 @@ class TestBucketBasic(TestIntegration):
             acl='public-read-write'
         ))
         self.assertEqual(200, result.status_code)
+        wait_after_put()
 
         # get bucket acl
         result = self.client.get_bucket_acl(oss.GetBucketAclRequest(
