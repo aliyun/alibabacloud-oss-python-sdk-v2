@@ -28,6 +28,7 @@ class TestBucketPolicy(TestIntegration):
                 block_public_access=False
             )
         ))
+        wait_after_put()
 
         policy_text = ''
         policy_text += '{'
@@ -110,6 +111,7 @@ class TestBucketPolicy(TestIntegration):
                 block_public_access=False
             )
         ))
+        wait_after_put()
 
         policy_text = ''
         policy_text += '{'
