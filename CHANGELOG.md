@@ -1,5 +1,10 @@
 # ChangeLog - Alibaba Cloud OSS SDK for Python v2
 
+## 版本号：1.4.2 日期：2026-12-01
+### 变更内容
+- Feature: Support schemaV2 in CreateTable of table bucket
+- Fix: Encode copier tagging keys and values for multipart copy
+
 ## 版本号：1.4.1 日期：2026-10-19
 ### 变更内容
 - Feature: Add vector fusion
