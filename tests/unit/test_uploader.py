@@ -313,6 +313,22 @@ class TestUploaderSmallFileAndStream(unittest.TestCase):
         finally:
             os.remove(filepath)
 
+    def test_upload_from_current_position(self):
+        parts = []
+
+        class RecordingClient(_MockUploadClient):
+            def upload_part(self, request, **kwargs):
+                parts.append(request.body.read())
+                return super().upload_part(request, **kwargs)
+
+        stream = io.BytesIO(b'HEADabcdefghij')
+        stream.seek(4)
+        request = models.PutObjectRequest(bucket='test-bucket', key='test-key')
+        uploader = Uploader(RecordingClient(), part_size=4, parallel_num=1)
+        uploader.upload_from(request, stream)
+
+        self.assertEqual([b'abcd', b'efgh', b'ij'], parts)
+
     def test_upload_from_stream(self):
         """upload_from with a stream triggers multipart when size unknown."""
         client = _MockUploadClient()
