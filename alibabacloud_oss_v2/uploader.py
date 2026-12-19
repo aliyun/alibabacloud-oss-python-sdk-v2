@@ -585,6 +585,8 @@ class _UploaderDelegate:
         start_part_num = upload_ctx.start_num
         reader = self._reader
         if self._reader_seekable:
+            # Part offsets are relative to the stream position before any worker reads.
+            start_offset = reader.tell()
             reader = io_utils.ReadAtReader(reader)
 
         def next_body():
@@ -593,7 +595,7 @@ class _UploaderDelegate:
                 bytes_left = self._total_size - self._reader_pos
                 if bytes_left < n:
                     n = bytes_left
-                body = io_utils.SectionReader(reader, self._reader_pos, n)
+                body = io_utils.SectionReader(reader, start_offset + self._reader_pos, n)
             else:
                 body = reader.read(n)
 
