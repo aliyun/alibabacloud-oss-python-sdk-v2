@@ -273,10 +273,9 @@ class _DownloaderDelegate:
         self._epos = 0
         self._written = 0
 
-        parallel = options.parallel_num > 1
         self._writer = None
-        self._writer_lock = threading.Lock() if parallel else None
-        self._progress_lock = threading.Lock() if parallel else None
+        self._writer_lock = None
+        self._progress_lock = threading.Lock() if options.parallel_num > 1 else None
 
         #Source's Info
         self._size_in_bytes = None
@@ -432,6 +431,7 @@ class _DownloaderDelegate:
             parallel = False
 
         if parallel:
+            self._writer_lock = threading.Lock()
             with concurrent.futures.ThreadPoolExecutor(self._options.parallel_num) as executor:
                 for result in executor.map(self._process_part, self._iter_part_start()):
                     self._update_process_result(result)
@@ -502,20 +502,29 @@ class _DownloaderDelegate:
                 for d in result.body.iter_bytes(**kwargs):
                     l = len(d)
                     if l > 0:
-                        self._write_to_stream(d, start + got)
+                        try:
+                            self._write_to_stream(d, start + got)
+                        except Exception as err:
+                            # A local write may already have consumed part of the block.
+                            # Retrying the GET cannot safely replay it.
+                            error = err
+                            break
                         self._update_progress(l)
                         got += l
                         gotlen += l
                         if chash:
                             chash.update(d)
 
+                if error is not None:
+                    break
                 if result.content_length is not None and gotlen < result.content_length:
-                    if not result.body.is_closed:
-                        result.body.close()
                     continue
                 break
             except Exception:
                 pass
+            finally:
+                if not result.body.is_closed:
+                    result.body.close()
 
         return start, got, error, (chash.sum64() if chash else 0)
 
@@ -524,9 +533,18 @@ class _DownloaderDelegate:
         if self._writer_lock:
             with self._writer_lock:
                 self._writer.seek(start - self._rstart)
-                self._writer.write(data)
+                self._write_all(data)
         else:
-            self._writer.write(data)
+            self._write_all(data)
+
+    def _write_all(self, data):
+        while data:
+            written = self._writer.write(data)
+            if not isinstance(written, int) or not 0 < written <= len(data):
+                raise OSError(f'invalid write count: {written}')
+            if written == len(data):
+                return
+            data = memoryview(data)[written:]
 
     def _update_progress(self, increment: int):
         if self._progress_lock:
