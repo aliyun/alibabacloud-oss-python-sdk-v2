@@ -1,10 +1,12 @@
 # pylint: skip-file
 """Unit tests for alibabacloud_oss_v2.downloader."""
+import errno
 import io
 import os
 import shutil
 import tempfile
 import unittest
+from unittest.mock import Mock
 
 from alibabacloud_oss_v2 import models, defaults
 from alibabacloud_oss_v2.downloader import Downloader, DownloadAPIClient, DownloadError, _DownloaderDelegate
@@ -160,6 +162,104 @@ class TestDownloaderBasicFlow(unittest.TestCase):
         finally:
             if os.path.exists(filepath):
                 os.remove(filepath)
+
+
+class TestDownloadWriter(unittest.TestCase):
+    def setUp(self):
+        self.data = bytes(range(251)) * 12
+        self.client = _MockDownloadClient(self.data)
+        self.progress = []
+        self.request = models.GetObjectRequest(
+            bucket='test-bucket', key='test-key',
+            progress_fn=lambda inc, written, total: self.progress.append(inc),
+        )
+
+    def test_short_writes_complete_each_part(self):
+        class ShortWriter(io.BytesIO):
+            def write(self, data):
+                return super().write(data[:37])
+
+        for parallel_num in (1, 3):
+            with self.subTest(parallel_num=parallel_num):
+                self.progress.clear()
+                writer = ShortWriter()
+                result = Downloader(self.client, part_size=1024, parallel_num=parallel_num).download_to(
+                    self.request, writer)
+                self.assertEqual(self.data, writer.getvalue())
+                self.assertEqual(len(self.data), result.written)
+                self.assertEqual(result.written, sum(self.progress))
+
+    def test_non_seekable_writer_uses_sequential_writes(self):
+        class SequentialWriter(io.BytesIO):
+            def seekable(self):
+                return False
+
+            def seek(self, *args):
+                raise io.UnsupportedOperation('seek')
+
+        writer = SequentialWriter()
+        result = self.client.get_object(self.request)
+        self.client.get_object = Mock(side_effect=[result, AssertionError('unexpected GET')])
+        Downloader(self.client, parallel_num=3).download_to(self.request, writer)
+        self.assertEqual(self.data, writer.getvalue())
+        self.client.get_object.assert_called_once()
+
+    def test_failed_writes_do_not_retry_get_object(self):
+        class FailingWriter(io.BytesIO):
+            def write(self, data):
+                if isinstance(outcome, Exception):
+                    raise outcome
+                return outcome
+
+        for outcome in (0, None, -1, len(self.data) + 1, OSError('disk full')):
+            with self.subTest(outcome=outcome):
+                client = _MockDownloadClient(self.data)
+                result = client.get_object(self.request)
+                # Bound the regression even if a local failure retries the GET.
+                client.get_object = Mock(side_effect=[result, AssertionError('unexpected GET')])
+                with self.assertRaises(DownloadError) as caught:
+                    Downloader(client, parallel_num=1).download_to(self.request, FailingWriter())
+                self.assertIsInstance(caught.exception.unwrap(), OSError)
+                self.assertEqual(1, client.get_object.call_count)
+                self.assertTrue(result.body.is_closed)
+                self.assertEqual([], self.progress)
+
+    def test_close_failure_does_not_mask_local_write_error(self):
+        write_error = OSError(errno.ENOSPC, 'disk full')
+
+        class FailingWriter(io.BytesIO):
+            def write(self, data):
+                if self.tell() == 0:
+                    return super().write(data[:1])
+                raise write_error
+
+        result = self.client.get_object(self.request)
+        result.body.close = Mock(side_effect=OSError('response close failed'))
+        self.client.get_object = Mock(side_effect=[result, AssertionError('unexpected GET')])
+
+        with FailingWriter() as writer:
+            with self.assertRaises(DownloadError) as caught:
+                Downloader(self.client, parallel_num=1).download_to(self.request, writer)
+            self.assertEqual(self.data[:1], writer.getvalue())
+
+        self.assertIs(write_error, caught.exception.unwrap())
+        self.client.get_object.assert_called_once()
+        result.body.close.assert_called_once_with()
+        self.assertEqual([], self.progress)
+
+    def test_close_failure_does_not_fail_successful_download(self):
+        response = self.client.get_object(self.request)
+        response.body.close = Mock(side_effect=OSError('response close failed'))
+        self.client.get_object = Mock(side_effect=[response, AssertionError('unexpected GET')])
+
+        with io.BytesIO() as writer:
+            result = Downloader(self.client, parallel_num=1).download_to(self.request, writer)
+            self.assertEqual(self.data, writer.getvalue())
+
+        self.assertEqual(len(self.data), result.written)
+        self.assertEqual(len(self.data), sum(self.progress))
+        self.client.get_object.assert_called_once()
+        response.body.close.assert_called_once_with()
 
 
 class TestDownloaderNoProgressRetry(unittest.TestCase):
