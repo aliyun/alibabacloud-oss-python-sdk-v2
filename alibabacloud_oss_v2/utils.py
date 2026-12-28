@@ -252,6 +252,15 @@ def is_seekable(obj: Any) -> bool:
             return False
     return False
 
+def get_seekable_stat(obj: Any) -> Tuple[bool, Optional[int]]:
+    try:
+        if not is_seekable(obj):
+            return False, None
+        return True, obj.tell()
+    except (AttributeError, OSError):
+        return False, None
+
+
 def is_fileobj(obj: Any) -> bool:
     """Tests if this object has seek and tell method
     Returns True if it is a file object, else False 

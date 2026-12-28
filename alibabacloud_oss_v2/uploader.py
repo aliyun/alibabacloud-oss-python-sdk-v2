@@ -316,6 +316,7 @@ class _UploaderDelegate:
         self._total_size = 0
         self._transferred = 0
         self._reader_seekable = False
+        self._reader_startoff: Optional[int] = None
 
         #Source's Info
         self._filepath: str = None
@@ -378,7 +379,7 @@ class _UploaderDelegate:
         self._reader = reader
         self._options.part_size = part_size
         self._total_size = total_size
-        self._reader_seekable = utils.is_seekable(reader)
+        self._reader_seekable, self._reader_startoff = utils.get_seekable_stat(reader)
 
     def check_checkpoint(self):
         """check checkpoint
@@ -593,7 +594,7 @@ class _UploaderDelegate:
                 bytes_left = self._total_size - self._reader_pos
                 if bytes_left < n:
                     n = bytes_left
-                body = io_utils.SectionReader(reader, self._reader_pos, n)
+                body = io_utils.SectionReader(reader, self._reader_startoff + self._reader_pos, n)
             else:
                 body = reader.read(n)
 
