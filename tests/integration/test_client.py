@@ -4825,6 +4825,80 @@ class TestUploader(TestIntegration):
         self.assertEqual("Multipart", hresult.object_type)
         self.assertEqual(length, hresult.content_length)
 
+    def test_uploader_multipart_from_nonzero_offset_without_tell(self):
+        class SeekableStream:
+            def __init__(self, data):
+                self._size = len(data)
+                self._buf = io.BytesIO(data)
+
+            def __len__(self):
+                return self._size
+
+            def seekable(self):
+                return True
+
+            def seek(self, offset, whence=io.SEEK_SET):
+                return self._buf.seek(offset, whence)
+
+            def read(self, size=-1):
+                return self._buf.read(size)
+
+        part_size = 100 * 1024
+        prefix = b'not uploaded'
+        payload = b'a' * part_size + b'b' * part_size + b'\x00\xfftail'
+        stream = SeekableStream(prefix + payload)
+        stream.seek(len(prefix))
+        object_name = OBJECTNAME_PREFIX + random_str(16)
+
+        result = self.client.uploader().upload_from(
+            oss.PutObjectRequest(bucket=self.bucket_name, key=object_name),
+            stream,
+            part_size=part_size,
+            parallel_num=3,
+            leave_parts_on_error=False,
+        )
+        self.assertEqual(200, result.status_code)
+
+        downloaded = self.client.get_object(oss.GetObjectRequest(
+            bucket=self.bucket_name,
+            key=object_name,
+        ))
+        with downloaded.body as body:
+            self.assertEqual('Multipart', downloaded.object_type)
+            self.assertEqual(payload, body.read())
+
+    def test_uploader_upload_from_invalid_reader(self):
+        request = oss.PutObjectRequest(
+            bucket=self.bucket_name,
+            key=OBJECTNAME_PREFIX + random_str(16),
+        )
+        with self.assertRaises(oss.exceptions.ParamInvalidError) as caught:
+            self.client.uploader().upload_from(request, None)
+        self.assertEqual('reader', caught.exception.kwargs['field'])
+
+    def test_uploader_multipart_service_errors(self):
+        part_size = 100 * 1024
+        payload = b'a' * (part_size + 1)
+        cases = (
+            (self.client, random_bucket_name(), 404, 'NoSuchBucket'),
+            (self.invalid_client, self.bucket_name, 403, 'InvalidAccessKeyId'),
+        )
+        for client, bucket, status_code, code in cases:
+            with self.subTest(code=code):
+                request = oss.PutObjectRequest(
+                    bucket=bucket,
+                    key=OBJECTNAME_PREFIX + random_str(16),
+                )
+                with io.BytesIO(payload) as stream:
+                    with self.assertRaises(oss.UploadError) as caught:
+                        client.uploader().upload_from(request, stream, part_size=part_size)
+                operation_error = caught.exception.unwrap()
+                self.assertIsInstance(operation_error, oss.exceptions.OperationError)
+                error = operation_error.unwrap()
+                self.assertIsInstance(error, oss.exceptions.ServiceError)
+                self.assertEqual(status_code, error.status_code)
+                self.assertEqual(code, error.code)
+
 
 class TestDefaultRequestHeaders(TestIntegration):
 

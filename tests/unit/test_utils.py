@@ -181,6 +181,46 @@ class TestUtils(unittest.TestCase):
             self.assertEqual(True, utils.is_seekable(f))
 
 
+    def test_get_seekable_stat_returns_current_offset(self):
+        with io.BytesIO(b'abc') as stream:
+            self.assertEqual((True, 0), utils.get_seekable_stat(stream))
+            stream.seek(2)
+            self.assertEqual((True, 2), utils.get_seekable_stat(stream))
+
+    def test_get_seekable_stat_when_offset_is_unavailable(self):
+        class NonSeekable(io.BytesIO):
+            def seekable(self):
+                return False
+
+            def tell(self):
+                raise AssertionError('tell must not be called')
+
+        class MissingTell:
+            def seekable(self):
+                return True
+
+        class UnsupportedTell(io.BytesIO):
+            def tell(self):
+                raise io.UnsupportedOperation('tell')
+
+        for stream_type in (NonSeekable, MissingTell, UnsupportedTell):
+            with self.subTest(stream_type=stream_type.__name__):
+                self.assertEqual((False, None), utils.get_seekable_stat(stream_type()))
+
+    def test_get_seekable_stat_propagates_other_errors(self):
+        class FailingSeekable(io.BytesIO):
+            def seekable(self):
+                raise ValueError('seekable')
+
+        class FailingTell(io.BytesIO):
+            def tell(self):
+                raise RuntimeError('tell')
+
+        with self.assertRaises(ValueError):
+            utils.get_seekable_stat(FailingSeekable())
+        with self.assertRaises(RuntimeError):
+            utils.get_seekable_stat(FailingTell())
+
     def test_is_fileobj(self):
         self.assertEqual(False, utils.is_fileobj(None))
         self.assertEqual(False, utils.is_fileobj('abc'))

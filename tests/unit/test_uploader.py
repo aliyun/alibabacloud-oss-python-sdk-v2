@@ -329,6 +329,42 @@ class TestUploaderSmallFileAndStream(unittest.TestCase):
 
         self.assertEqual([b'abcd', b'efgh', b'ij'], parts)
 
+    def test_upload_from_seekable_stream_without_tell(self):
+        class SeekableStream:
+            def __init__(self, data):
+                self._size = len(data)
+                self._buf = io.BytesIO(data)
+
+            def __len__(self):
+                return self._size
+
+            def seekable(self):
+                return True
+
+            def seek(self, offset, whence=io.SEEK_SET):
+                return self._buf.seek(offset, whence)
+
+            def read(self, n=-1):
+                return self._buf.read(n)
+
+        parts = []
+
+        class RecordingClient(_MockUploadClient):
+            def upload_part(self, request, **kwargs):
+                parts.append(request.body)
+                return super().upload_part(request, **kwargs)
+
+        stream = SeekableStream(b'HEADabcdefghij')
+        stream.seek(4)
+        self.assertFalse(hasattr(stream, 'tell'))
+        client = RecordingClient()
+        uploader = Uploader(client, part_size=4, parallel_num=1)
+        request = models.PutObjectRequest(bucket='test-bucket', key='test-key')
+        uploader.upload_from(request, stream)
+
+        self.assertEqual([b'abcd', b'efgh', b'ij'], parts)
+        self.assertEqual(1, client.complete_calls)
+
     def test_upload_from_stream(self):
         """upload_from with a stream triggers multipart when size unknown."""
         client = _MockUploadClient()
