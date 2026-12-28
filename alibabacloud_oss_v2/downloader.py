@@ -524,7 +524,10 @@ class _DownloaderDelegate:
                 pass
             finally:
                 if not result.body.is_closed:
-                    result.body.close()
+                    try:
+                        result.body.close()
+                    except Exception:
+                        pass
 
         return start, got, error, (chash.sum64() if chash else 0)
 

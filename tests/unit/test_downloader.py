@@ -1,5 +1,6 @@
 # pylint: skip-file
 """Unit tests for alibabacloud_oss_v2.downloader."""
+import errno
 import io
 import os
 import shutil
@@ -222,6 +223,43 @@ class TestDownloadWriter(unittest.TestCase):
                 self.assertEqual(1, client.get_object.call_count)
                 self.assertTrue(result.body.is_closed)
                 self.assertEqual([], self.progress)
+
+    def test_close_failure_does_not_mask_local_write_error(self):
+        write_error = OSError(errno.ENOSPC, 'disk full')
+
+        class FailingWriter(io.BytesIO):
+            def write(self, data):
+                if self.tell() == 0:
+                    return super().write(data[:1])
+                raise write_error
+
+        result = self.client.get_object(self.request)
+        result.body.close = Mock(side_effect=OSError('response close failed'))
+        self.client.get_object = Mock(side_effect=[result, AssertionError('unexpected GET')])
+
+        with FailingWriter() as writer:
+            with self.assertRaises(DownloadError) as caught:
+                Downloader(self.client, parallel_num=1).download_to(self.request, writer)
+            self.assertEqual(self.data[:1], writer.getvalue())
+
+        self.assertIs(write_error, caught.exception.unwrap())
+        self.client.get_object.assert_called_once()
+        result.body.close.assert_called_once_with()
+        self.assertEqual([], self.progress)
+
+    def test_close_failure_does_not_fail_successful_download(self):
+        response = self.client.get_object(self.request)
+        response.body.close = Mock(side_effect=OSError('response close failed'))
+        self.client.get_object = Mock(side_effect=[response, AssertionError('unexpected GET')])
+
+        with io.BytesIO() as writer:
+            result = Downloader(self.client, parallel_num=1).download_to(self.request, writer)
+            self.assertEqual(self.data, writer.getvalue())
+
+        self.assertEqual(len(self.data), result.written)
+        self.assertEqual(len(self.data), sum(self.progress))
+        self.client.get_object.assert_called_once()
+        response.body.close.assert_called_once_with()
 
 
 class TestDownloaderNoProgressRetry(unittest.TestCase):
