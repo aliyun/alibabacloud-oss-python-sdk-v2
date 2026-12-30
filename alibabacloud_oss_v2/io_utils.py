@@ -474,7 +474,7 @@ class SectionReader:
         if n < 0 or n > max_size:
             n = max_size
 
-        return self._reader.read_at(self._off, n)
+        return self._reader.read_at(off, n)
 
     def readable(self) -> bool:
         """read able
