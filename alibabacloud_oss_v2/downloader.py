@@ -340,20 +340,15 @@ class _DownloaderDelegate:
     def adjust_range(self):
         """adjust range
         """
-        self._pos = 0
         self._rstart = 0
         self._epos = self._size_in_bytes
 
         if self._request.range_header is not None:
-            range_header = utils.parse_http_range(self._request.range_header)
-            if range_header[0] >= self._size_in_bytes:
-                raise ValueError(f'invalid range, size :{self._size_in_bytes}, range: {self._request.range_header}')
-            if range_header[0] > 0:
-                self._pos = range_header[0]
-            self._rstart = self._pos
+            self._rstart, self._epos = utils.resolve_http_range(
+                self._request.range_header, self._size_in_bytes)
 
-            if range_header[1] > 0:
-                self._epos = min(range_header[1] + 1, self._size_in_bytes)
+        self._pos = self._rstart
+        self._next_offset = self._rstart
 
     def check_checkpoint(self):
         """check checkpoint

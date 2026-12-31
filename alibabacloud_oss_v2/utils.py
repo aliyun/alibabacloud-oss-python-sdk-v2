@@ -237,6 +237,20 @@ def parse_http_range(range_header: str) -> Tuple[int, int]:
 
     return start, end
 
+
+def resolve_http_range(range_header: str, size: int) -> Tuple[int, int]:
+    """Return the start and exclusive stop of a single range within an object."""
+    start, end = parse_http_range(range_header)
+    if start < 0:
+        # A suffix range specifies a length, not an inclusive end position.
+        start, stop = max(size - end, 0), size
+    else:
+        stop = size if end < 0 else min(end + 1, size)
+    if start >= stop:
+        raise ValueError(f'invalid range, size: {size}, range: {range_header}')
+    return start, stop
+
+
 def is_seekable(obj: Any) -> bool:
     """Tests if this object supports Seek method
     Returns True is suppurts seek, else False

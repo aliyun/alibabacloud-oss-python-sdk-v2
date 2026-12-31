@@ -5,7 +5,7 @@ from urllib.parse import quote
 from tempfile import gettempdir
 import hashlib
 from .models import GetObjectRequest, PutObjectRequest
-from .utils import safety_str, parse_http_range
+from .utils import safety_str, resolve_http_range
 from .io_utils import LimitReader
 try:
     # Keep eager import so the common (crcmod installed) case behaves as before,
@@ -159,10 +159,10 @@ class DownloadCheckpoint:
 
             roffset = 0
             if len(cpid["ObjectInfo"]["Range"]) > 0:
-                range_header = parse_http_range(cpid["ObjectInfo"]["Range"])
-                if offset < range_header[0]:
+                roffset, stop = resolve_http_range(
+                    cpid["ObjectInfo"]["Range"], cpid["ObjectMeta"]["Size"])
+                if not roffset <= offset <= stop:
                     return False
-                roffset = range_header[0]
 
             remains = (offset - roffset) % dcpid["PartSize"]
             if remains != 0:
