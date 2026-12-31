@@ -144,6 +144,37 @@ class TestDownloaderBasicFlow(unittest.TestCase):
         # 1 head + multiple gets (4 parts: 3 full + 1 tail)
         self.assertEqual(4, client.get_calls)
 
+    def test_download_byte_ranges(self):
+        data = b'abcdefgh'
+        for header, expected in [
+            ('bytes=0-0', b'a'),
+            ('bytes=-3', b'fgh'),
+            ('bytes=-20', data),
+            ('bytes=5-', b'fgh'),
+            ('bytes=1-3', b'bcd'),
+            ('bytes=6-20', b'gh'),
+        ]:
+            with self.subTest(header=header):
+                client = _MockDownloadClient(data)
+                downloader = Downloader(client, part_size=2, parallel_num=2)
+                request = models.GetObjectRequest(
+                    bucket='test-bucket', key='test-key', range_header=header)
+                buf = io.BytesIO()
+                result = downloader.download_to(request, buf)
+                self.assertEqual(expected, buf.getvalue())
+                self.assertEqual(len(expected), result.written)
+
+    def test_invalid_range_does_not_truncate_destination(self):
+        for header in ['bytes=4-2', 'bytes=-0', 'bytes=-']:
+            with self.subTest(header=header):
+                client = _MockDownloadClient(b'abcdefgh')
+                request = models.GetObjectRequest(
+                    bucket='test-bucket', key='test-key', range_header=header)
+                buf = io.BytesIO(b'existing')
+                with self.assertRaises(ValueError):
+                    Downloader(client).download_to(request, buf)
+                self.assertEqual(b'existing', buf.getvalue())
+
     def test_download_to_file(self):
         """download_file writes data to a local file."""
         data = b'\xef' * 2048
@@ -259,6 +290,27 @@ class TestDownloaderTempRegularFileKept(unittest.TestCase):
 
 class TestDownloadCheckpointValidDestinationPath(unittest.TestCase):
     """Tests that a checkpoint is invalidated when the destination file is missing or too small."""
+
+    def test_resume_offset_is_relative_to_suffix_start(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            filepath = os.path.join(tmpdir, 'dest.bin')
+            with open(filepath, 'wb') as f:
+                f.write(b'fg')
+            request = models.GetObjectRequest(
+                bucket='test-bucket', key='test-key', range_header='bytes=-3')
+            headers = {
+                'Content-Length': '8',
+                'Last-Modified': 'Wed, 01 Jan 2025 00:00:00 GMT',
+                'ETag': '"source-etag"',
+            }
+            cp = DownloadCheckpoint(request=request, filepath=filepath,
+                                    basedir=os.path.join(tmpdir, 'cp'),
+                                    headers=headers, part_size=2)
+            cp.doffset = 7
+            cp.dump()
+            cp.load()
+            self.assertTrue(cp.loaded)
+            self.assertEqual(7, cp.doffset)
 
     def test_size_check(self):
         part_size = 128
